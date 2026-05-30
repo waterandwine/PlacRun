@@ -1,0 +1,1296 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>PlacRun | Authentic Athlete Engine</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            DEFAULT: '#FF5A00', // Strava Orange
+                            dark: '#E65100'
+                        },
+                        zinc: {
+                            850: '#18181b',
+                            900: '#121212', 
+                            955: '#0a0a0a',
+                            950: '#000000',
+                        }
+                    },
+                    fontFamily: {
+                        sans: ['-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'Helvetica', 'Arial', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        body {
+            background-color: #000000;
+            color: #F4F4F5;
+            -webkit-tap-highlight-color: transparent;
+            overscroll-behavior-y: none;
+            user-select: none;
+        }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        .page-content {
+            display: none;
+            opacity: 0;
+            transition: opacity 0.15s ease-in-out;
+        }
+        .page-content.active {
+            display: flex;
+            opacity: 1;
+        }
+
+        /* Strava Dark Map Engine Config */
+        .leaflet-layer,
+        .leaflet-control-zoom-in,
+        .leaflet-control-zoom-out,
+        .leaflet-control-attribution {
+            filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(85%);
+        }
+        .leaflet-container { background: #121212; }
+        
+        /* Drawer & Bottom Sheet Transition Physics */
+        .drawer {
+            transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        
+        /* Expandable Bottom Sheet Physics */
+        #record-bottom-sheet {
+            transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.1);
+            will-change: transform;
+        }
+        #record-bottom-sheet.dragging {
+            transition: none;
+        }
+    </style>
+</head>
+<body class="h-screen w-full flex justify-center bg-black">
+
+    <div class="w-full max-w-md h-full bg-black flex flex-col relative overflow-hidden shadow-2xl border-x border-zinc-900">
+        
+        <header id="app-header" class="h-14 flex-shrink-0 flex items-center justify-between px-4 bg-black border-b border-zinc-900 z-40">
+            <div class="flex items-center space-x-3">
+                <button onclick="openSearchAndFetch()" class="text-zinc-400 hover:text-white"><i class="fa-solid fa-magnifying-glass text-lg"></i></button>
+            </div>
+            <div class="text-md font-bold tracking-normal text-white" id="header-title">Home</div>
+            <div class="flex space-x-4">
+                <button onclick="openDrawer('drawer-messages')" class="text-zinc-400 hover:text-white"><i class="fa-regular fa-comment-dots text-lg"></i></button>
+                <button onclick="openDrawer('drawer-notifications')" class="text-zinc-400 hover:text-white relative">
+                    <i class="fa-regular fa-bell text-lg"></i>
+                    <span class="absolute top-0 right-0 w-2 h-2 bg-brand rounded-full"></span>
+                </button>
+            </div>
+        </header>
+
+        <main class="flex-1 relative w-full overflow-hidden bg-black" id="main-container">
+            
+            <div id="page-home" class="page-content absolute inset-0 overflow-y-auto no-scrollbar flex-col w-full pb-20">
+                <div class="p-4 bg-zinc-900/40 border-b border-zinc-900 mb-2">
+                    <div class="flex justify-between items-center mb-3">
+                        <span class="text-xs font-bold text-white tracking-wide">Your Weekly Snapshot</span>
+                        <span class="text-xs font-semibold text-brand cursor-pointer" onclick="nav('profile')">See More</span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2">
+                        <div>
+                            <div class="text-[10px] text-zinc-500 font-bold uppercase tracking-wider">Activities</div>
+                            <div id="snap-count" class="text-lg font-bold text-white">0</div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] text-zinc-500 font-bold uppercase tracking-wider">Time</div>
+                            <div id="snap-time" class="text-lg font-bold text-white">0h 0m</div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] text-zinc-500 font-bold uppercase tracking-wider">Distance</div>
+                            <div id="snap-dist" class="text-lg font-bold text-white">0.00 <span class="text-xs font-normal text-zinc-500">km</span></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="feed-container" class="w-full">
+                    </div>
+            </div>
+
+            <div id="page-record" class="page-content absolute inset-0 flex-col h-full w-full z-10 bg-black">
+                
+                <div id="record-map" class="absolute inset-0 w-full h-full z-0"></div>
+
+                <div id="record-bottom-sheet" class="absolute bottom-0 inset-x-0 bg-black/90 backdrop-blur-md border-t border-zinc-900/80 flex flex-col px-4 pb-6 z-20 shadow-[0_-10px_30px_rgba(0,0,0,0.6)] rounded-t-2xl transform translate-y-0">
+                    
+                    <div id="sheet-drag-handle" class="w-full pt-3 pb-4 flex justify-center items-center cursor-grab active:cursor-grabbing">
+                        <div class="w-12 h-1.5 bg-zinc-700/80 rounded-full hover:bg-zinc-500 transition"></div>
+                    </div>
+                    
+                    <div id="sheet-content-area" class="flex flex-col origin-top transition-all duration-200 opacity-100">
+                        <div class="grid grid-cols-3 gap-1 text-center mb-5 pb-3 border-b border-zinc-900/60">
+                            <div>
+                                <div class="text-zinc-500 text-[9px] uppercase font-bold tracking-widest mb-0.5">Time</div>
+                                <div id="live-time" class="text-2xl font-black tabular-nums tracking-tight text-white font-mono">00:00</div>
+                            </div>
+                            <div>
+                                <div class="text-zinc-500 text-[9px] uppercase font-bold tracking-widest mb-0.5">Pace (/km)</div>
+                                <div id="live-pace" class="text-2xl font-black tabular-nums tracking-tight text-white font-mono">--:--</div>
+                            </div>
+                            <div>
+                                <div class="text-zinc-500 text-[9px] uppercase font-bold tracking-widest mb-0.5">Distance</div>
+                                <div id="live-distance" class="text-2xl font-black tabular-nums tracking-tight text-brand font-mono">0.00</div>
+                            </div>
+                        </div>
+                        
+                        <div class="flex items-center justify-center h-16 relative">
+                            <button id="btn-start" class="w-14 h-14 bg-brand rounded-full flex items-center justify-center text-white text-xl shadow-lg hover:bg-brand-dark transition transform active:scale-95 z-30">
+                                <i class="fa-solid fa-play ml-0.5"></i>
+                            </button>
+                            
+                            <div id="active-controls" class="hidden flex items-center space-x-8 justify-center z-30">
+                                <button id="btn-pause" class="w-12 h-12 bg-zinc-900 border border-zinc-800 rounded-full flex items-center justify-center text-white text-md shadow-md transition active:scale-95">
+                                    <i class="fa-solid fa-pause"></i>
+                                </button>
+                                <button id="btn-resume" class="hidden w-12 h-12 bg-brand rounded-full flex items-center justify-center text-white text-md shadow-md transition active:scale-95">
+                                    <i class="fa-solid fa-play ml-0.5"></i>
+                                </button>
+                                <button id="btn-finish" class="w-12 h-12 bg-white rounded-full flex items-center justify-center text-black text-lg shadow-md border border-zinc-200 transition active:scale-95">
+                                    <i class="fa-solid fa-flag-checkered"></i>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="text-center mt-4">
+                            <label class="text-[10px] text-zinc-600 flex items-center justify-center space-x-1.5 cursor-pointer select-none">
+                                <input type="checkbox" id="sim-toggle" class="rounded bg-zinc-900 border-zinc-800 text-brand focus:ring-0 w-3 h-3">
+                                <span>Simulate Route Progression Data Stream</span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="page-profile" class="page-content absolute inset-0 overflow-y-auto no-scrollbar flex-col w-full pb-20 bg-black">
+                
+                <div class="w-full h-32 bg-gradient-to-r from-zinc-900 via-zinc-850 to-zinc-900 relative border-b border-zinc-900 flex-shrink-0">
+                    <div class="absolute inset-0 opacity-20 bg-[radial-gradient(#ff5a00_1px,transparent_1px)] [background-size:16px_16px]"></div>
+                </div>
+
+                <div class="px-4 -mt-12 relative z-10 flex flex-col mb-4">
+                    <div class="w-20 h-20 bg-zinc-955 rounded-full p-1 border-2 border-brand shadow-xl mb-2 flex items-center justify-center overflow-hidden">
+                        <div id="profile-avatar-node" class="w-full h-full bg-zinc-900 rounded-full flex items-center justify-center text-zinc-400 text-2xl">
+                            <i class="fa-solid fa-user-astronaut"></i>
+                        </div>
+                    </div>
+                    
+                    <div class="flex justify-between items-end">
+                        <div>
+                            <h2 id="profile-name-display" class="text-xl font-black text-white tracking-tight">Runner #74921</h2>
+                            <p id="profile-loc-display" class="text-xs text-zinc-400 font-medium flex items-center mt-0.5">
+                                <i class="fa-solid fa-location-dot text-brand text-[10px] mr-1.5"></i>United Kingdom
+                            </p>
+                        </div>
+                        <button onclick="openDrawer('drawer-edit-profile')" class="bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-[11px] font-bold text-zinc-200 transition active:scale-95">
+                            Edit Profile
+                        </button>
+                    </div>
+                </div>
+
+                <div class="px-4 grid grid-cols-3 gap-2 text-center mb-5">
+                    <div class="bg-zinc-955 p-2.5 rounded-xl border border-zinc-900/80">
+                        <div id="profile-following-count" class="text-base font-black text-white font-mono tracking-tight">0</div>
+                        <div class="text-[9px] font-bold text-zinc-500 uppercase tracking-wider mt-0.5">Following</div>
+                    </div>
+                    <div class="bg-zinc-955 p-2.5 rounded-xl border border-zinc-900/80">
+                        <div id="profile-followers-count" class="text-base font-black text-white font-mono tracking-tight">0</div>
+                        <div class="text-[9px] font-bold text-zinc-500 uppercase tracking-wider mt-0.5">Followers</div>
+                    </div>
+                    <div class="bg-zinc-955 p-2.5 rounded-xl border border-zinc-900/80">
+                        <div id="profile-mutuals-count" class="text-base font-black text-brand font-mono tracking-tight">0</div>
+                        <div class="text-[9px] font-bold text-zinc-500 uppercase tracking-wider mt-0.5">Mutuals</div>
+                    </div>
+                </div>
+
+                <div class="px-4 space-y-3">
+                    <div class="flex items-center justify-between">
+                        <h3 class="text-[11px] uppercase tracking-wider font-extrabold text-zinc-400">Training Metrics</h3>
+                        <span class="text-[10px] font-bold text-brand bg-brand/10 px-2 py-0.5 rounded-full">All-Time Statistics</span>
+                    </div>
+
+                    <div class="bg-zinc-955 rounded-xl border border-zinc-900 overflow-hidden divide-y divide-zinc-900">
+                        <div class="p-3.5 flex items-center justify-between">
+                            <div class="flex items-center space-x-3">
+                                <div class="w-8 h-8 bg-brand/10 text-brand rounded-lg flex items-center justify-center text-xs"><i class="fa-solid fa-route"></i></div>
+                                <div>
+                                    <div class="text-xs font-bold text-white">Cumulative Distance</div>
+                                    <div class="text-[10px] text-zinc-500">Total volume tracked</div>
+                                </div>
+                            </div>
+                            <div class="text-right">
+                                <div class="text-sm font-black text-white font-mono"><span id="stat-dist">0.00</span> <span class="text-[10px] text-zinc-500 font-normal">km</span></div>
+                            </div>
+                        </div>
+
+                        <div onclick="openDrawer('drawer-my-activities')" class="p-3.5 flex items-center justify-between cursor-pointer hover:bg-zinc-900/40 active:bg-zinc-900 transition group">
+                            <div class="flex items-center space-x-3">
+                                <div class="w-8 h-8 bg-blue-500/10 text-blue-400 rounded-lg flex items-center justify-center text-xs group-hover:bg-blue-500/20"><i class="fa-solid fa-calendar-check"></i></div>
+                                <div>
+                                    <div class="text-xs font-bold text-white group-hover:text-brand transition flex items-center gap-1.5">
+                                        Activities Logged 
+                                        <i class="fa-solid fa-arrow-up-right-from-square text-[9px] text-zinc-500"></i>
+                                    </div>
+                                    <div class="text-[10px] text-zinc-500">Tap to view full workout log history</div>
+                                </div>
+                            </div>
+                            <div class="text-right flex items-center space-x-2">
+                                <div id="stat-count" class="text-sm font-black text-white font-mono">0</div>
+                                <i class="fa-solid fa-chevron-right text-zinc-600 text-xs group-hover:text-zinc-400 transition"></i>
+                            </div>
+                        </div>
+
+                        <div class="p-3.5 flex items-center justify-between">
+                            <div class="flex items-center space-x-3">
+                                <div class="w-8 h-8 bg-emerald-500/10 text-emerald-400 rounded-lg flex items-center justify-center text-xs"><i class="fa-solid fa-stopwatch"></i></div>
+                                <div>
+                                    <div class="text-xs font-bold text-white">Total Duration</div>
+                                    <div class="text-[10px] text-zinc-500">Active workout hours</div>
+                                </div>
+                            </div>
+                            <div class="text-right">
+                                <div id="stat-time" class="text-sm font-black text-white font-mono">0h 0m</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="px-4 mt-6">
+                    <h3 class="text-[11px] uppercase tracking-wider font-extrabold text-zinc-400 mb-2.5">Milestone Showcase</h3>
+                    <div id="profile-milestones-box" class="grid grid-cols-2 gap-2">
+                        </div>
+                </div>
+
+            </div>
+        </main>
+
+        <div id="modal-save" class="fixed inset-0 bg-black z-50 flex flex-col hidden transform transition-transform duration-300 translate-y-full">
+            <div class="h-14 flex items-center justify-between px-4 border-b border-zinc-900 bg-black">
+                <button id="btn-discard" class="text-zinc-500 text-sm font-medium">Discard</button>
+                <h2 class="font-bold text-md text-white">Save Activity</h2>
+                <button id="btn-save-activity" class="text-brand text-sm font-bold">Save</button>
+            </div>
+            <div class="p-4 space-y-4 flex-1 overflow-y-auto no-scrollbar">
+                <input type="text" id="input-title" placeholder="Title your activity" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg p-3 text-white focus:outline-none focus:border-brand font-bold text-md" value="Morning Run">
+                <textarea id="input-desc" placeholder="How did it go? Notes, performance thoughts..." class="w-full bg-zinc-900 border border-zinc-800 rounded-lg p-3 text-white h-24 focus:outline-none focus:border-brand text-xs leading-relaxed"></textarea>
+                
+                <div class="bg-zinc-900/40 border border-zinc-900 rounded-xl p-4 grid grid-cols-3 text-center">
+                    <div>
+                        <div class="text-zinc-500 text-[10px] uppercase font-bold tracking-wider mb-0.5">Distance</div>
+                        <div id="save-dist" class="font-bold text-white">0.00 km</div>
+                    </div>
+                    <div>
+                        <div class="text-zinc-500 text-[10px] uppercase font-bold tracking-wider mb-0.5">Pace</div>
+                        <div id="save-pace" class="font-bold text-white">0:00</div>
+                    </div>
+                    <div>
+                        <div class="text-zinc-500 text-[10px] uppercase font-bold tracking-wider mb-0.5">Time</div>
+                        <div id="save-time" class="font-bold text-white">00:00</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="drawer-my-activities" class="drawer fixed inset-x-0 bottom-0 top-14 bg-black z-50 transform translate-y-full flex flex-col border-t border-zinc-900 max-w-md mx-auto">
+            <div class="p-4 border-b border-zinc-900 flex justify-between items-center bg-zinc-955 sticky top-0 z-50">
+                <div class="flex flex-col">
+                    <h3 class="text-xs font-black text-white uppercase tracking-wider">Your Workout History</h3>
+                    <p class="text-[10px] text-zinc-500" id="workout-history-counter">0 activities logged</p>
+                </div>
+                <button onclick="closeDrawer('drawer-my-activities')" class="text-xs text-brand font-bold bg-brand/10 px-3 py-1.5 rounded-lg">Done</button>
+            </div>
+            <div class="flex-1 overflow-y-auto no-scrollbar bg-black" id="my-activities-container">
+                </div>
+        </div>
+
+        <div id="drawer-edit-profile" class="drawer fixed inset-x-0 bottom-0 top-14 bg-zinc-955 z-50 transform translate-y-full flex flex-col border-t border-zinc-900 max-w-md mx-auto">
+            <div class="p-4 border-b border-zinc-900 flex justify-between items-center bg-black">
+                <h3 class="text-xs font-bold text-white uppercase tracking-wider">Modify Athlete Meta Profile</h3>
+                <button onclick="closeDrawer('drawer-edit-profile')" class="text-xs text-zinc-400 font-bold">Cancel</button>
+            </div>
+            <div class="p-4 space-y-4 flex-1 overflow-y-auto no-scrollbar">
+                <div>
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-zinc-500 block mb-1.5">Display Name</label>
+                    <input type="text" id="edit-athlete-name" placeholder="E.g. Alex Runner" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-brand font-bold">
+                </div>
+                <div>
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-zinc-500 block mb-1.5">Region / Location</label>
+                    <input type="text" id="edit-athlete-loc" placeholder="E.g. London, UK" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-brand font-bold">
+                </div>
+                <div>
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-zinc-500 block mb-1.5">Avatar Icon Theme</label>
+                    <div class="grid grid-cols-4 gap-2">
+                        <button onclick="selectAvatarIcon('fa-user-astronaut')" class="avatar-select-btn p-3 bg-zinc-900 rounded-lg border border-brand text-white flex justify-center" data-icon="fa-user-astronaut"><i class="fa-solid fa-user-astronaut"></i></button>
+                        <button onclick="selectAvatarIcon('fa-person-running')" class="avatar-select-btn p-3 bg-zinc-900 rounded-lg border border-zinc-800 text-zinc-400 flex justify-center" data-icon="fa-person-running"><i class="fa-solid fa-person-running"></i></button>
+                        <button onclick="selectAvatarIcon('fa-bolt')" class="avatar-select-btn p-3 bg-zinc-900 rounded-lg border border-zinc-800 text-zinc-400 flex justify-center" data-icon="fa-bolt"><i class="fa-solid fa-bolt"></i></button>
+                        <button onclick="selectAvatarIcon('fa-crown')" class="avatar-select-btn p-3 bg-zinc-900 rounded-lg border border-zinc-800 text-zinc-400 flex justify-center" data-icon="fa-crown"><i class="fa-solid fa-crown"></i></button>
+                    </div>
+                </div>
+                <div class="pt-2">
+                    <button onclick="saveProfileChanges()" class="w-full bg-brand text-white font-bold text-xs p-3 rounded-lg hover:bg-brand-dark transition shadow-md">
+                        Save Profile Settings
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div id="drawer-search" class="drawer fixed inset-x-0 bottom-0 top-14 bg-zinc-955 z-50 transform translate-y-full flex flex-col border-t border-zinc-900 max-w-md mx-auto">
+            <div class="p-4 border-b border-zinc-900 flex items-center space-x-3 bg-black">
+                <div class="flex-1 bg-zinc-900 rounded-lg px-3 py-2 flex items-center space-x-2 border border-zinc-800">
+                    <i class="fa-solid fa-magnifying-glass text-zinc-500 text-xs"></i>
+                    <input type="text" id="search-input-field" oninput="filterSearchResults()" placeholder="Filter results..." class="bg-transparent text-xs text-white focus:outline-none w-full">
+                </div>
+                <button onclick="closeDrawer('drawer-search')" class="text-xs text-brand font-bold">Done</button>
+            </div>
+            <div class="p-4 overflow-y-auto no-scrollbar flex-1 space-y-5">
+                <div>
+                    <h4 class="text-[10px] uppercase tracking-wider font-bold text-zinc-500 mb-2">Real Nearby Trails & Parks</h4>
+                    <div id="parkrun-results-container" class="space-y-2">
+                        <div class="text-xs text-zinc-500 p-2 italic animate-pulse">Locating nearby paths via satellite index...</div>
+                    </div>
+                </div>
+                <div>
+                    <h4 class="text-[10px] uppercase tracking-wider font-bold text-zinc-500 mb-2">Suggested Athletes</h4>
+                    <div id="athlete-results-container" class="space-y-3">
+                        </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="drawer-notifications" class="drawer fixed inset-x-0 bottom-0 top-14 bg-zinc-955 z-50 transform translate-y-full flex flex-col border-t border-zinc-900 max-w-md mx-auto">
+            <div class="p-4 border-b border-zinc-900 flex justify-between items-center bg-black">
+                <h3 class="text-xs font-bold text-white uppercase tracking-wider">Notifications</h3>
+                <button onclick="closeDrawer('drawer-notifications')" class="text-xs text-brand font-bold">Close</button>
+            </div>
+            <div class="divide-y divide-zinc-900 overflow-y-auto no-scrollbar flex-1">
+                <div class="p-4 flex items-start space-x-3 bg-zinc-900/20">
+                    <div class="w-8 h-8 bg-amber-500/10 border border-amber-500/20 rounded-full flex items-center justify-center text-amber-500 flex-shrink-0">
+                        <i class="fa-solid fa-fire text-xs"></i>
+                    </div>
+                    <div>
+                        <div class="text-xs font-bold text-white">Active Milestone Update</div>
+                        <div class="text-[10px] text-zinc-400 mt-0.5">Your profile dashboard stats update dynamically with every verified workout path completed.</div>
+                        <div class="text-[9px] text-zinc-600 mt-1">Just Now</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="drawer-messages" class="drawer fixed inset-x-0 bottom-0 top-14 bg-zinc-955 z-50 transform translate-y-full flex flex-col border-t border-zinc-900 max-w-md mx-auto">
+            <div class="p-4 border-b border-zinc-900 flex justify-between items-center bg-black">
+                <h3 class="text-xs font-bold text-white uppercase tracking-wider">Direct Messages</h3>
+                <button onclick="closeDrawer('drawer-messages')" class="text-xs text-brand font-bold">Close</button>
+            </div>
+            <div class="flex-1 flex flex-col items-center justify-center p-6 text-center">
+                <div class="w-12 h-12 bg-zinc-900 rounded-full flex items-center justify-center mb-3 text-zinc-600 border border-zinc-800">
+                    <i class="fa-regular fa-comments text-lg"></i>
+                </div>
+                <h4 class="text-xs font-bold text-white mb-1">No Active Group Chats</h4>
+                <p class="text-[11px] text-zinc-500 max-w-xs leading-relaxed">Connect with friends via the search menu above to share your training runs directly.</p>
+            </div>
+        </div>
+
+        <div id="drawer-comments" class="drawer fixed inset-x-0 bottom-0 bg-zinc-955 z-50 transform translate-y-full flex flex-col border-t border-zinc-900 max-w-md mx-auto h-1/2">
+            <div class="p-3 border-b border-zinc-900 flex justify-between items-center bg-black">
+                <h3 class="text-xs font-bold text-white uppercase tracking-wider">Comments</h3>
+                <button onclick="closeDrawer('drawer-comments')" class="text-xs text-zinc-400 font-bold">Cancel</button>
+            </div>
+            <div class="p-4 flex-1 overflow-y-auto no-scrollbar space-y-3" id="comments-list-box">
+                <div class="text-center text-zinc-600 text-[11px] pt-4">No comments posted yet. Start the conversation below.</div>
+            </div>
+            <div class="p-3 border-t border-zinc-900 bg-zinc-900/40 flex items-center space-x-2">
+                <input type="text" id="input-comment-field" placeholder="Write a comment..." class="flex-1 bg-zinc-900 border border-zinc-800 text-xs text-white p-2.5 rounded-lg focus:outline-none focus:border-brand">
+                <button onclick="submitComment()" class="text-xs text-brand font-bold px-2">Post</button>
+            </div>
+        </div>
+
+        <nav id="app-nav" class="h-16 bg-black border-t border-zinc-900 flex justify-around items-center px-2 pb-safe z-40 flex-shrink-0">
+            <button onclick="nav('home')" class="nav-btn flex flex-col items-center w-14 text-brand transition-colors" data-target="home">
+                <i class="fa-solid fa-house text-base mb-1"></i>
+                <span class="text-[9px] font-bold tracking-wide">Home</span>
+            </button>
+            <button onclick="nav('record')" class="nav-btn flex flex-col items-center w-14 text-zinc-500 hover:text-zinc-300 transition-colors" data-target="record">
+                <i class="fa-solid fa-circle-dot text-base mb-1"></i>
+                <span class="text-[9px] font-bold tracking-wide">Record</span>
+            </button>
+            <button onclick="nav('profile')" class="nav-btn flex flex-col items-center w-14 text-zinc-500 hover:text-zinc-300 transition-colors" data-target="profile">
+                <i class="fa-regular fa-user text-base mb-1"></i>
+                <span class="text-[9px] font-bold tracking-wide">You</span>
+            </button>
+        </nav>
+
+    </div>
+
+    <script>
+        // --- Core Application Memory Architecture State Engine Mappings ---
+        let activities = JSON.parse(localStorage.getItem('placrun_activities')) || [];
+        
+        // Dynamic Social Relations Matrix State Setup
+        let athleteProfile = JSON.parse(localStorage.getItem('placrun_profile')) || {
+            name: "Runner #74921",
+            location: "United Kingdom",
+            avatar: "fa-user-astronaut",
+            followingCount: 0,
+            followersCount: 0,
+            mutualsCount: 0
+        };
+
+        let fetchedParkruns = [];
+        let customAthletes = JSON.parse(localStorage.getItem('placrun_social_network')) || [
+            { name: "Alex Morgan", handle: "@amorgan", following: false },
+            { name: "Jessica Davies", handle: "@jdavies", following: false },
+            { name: "Tom Ridley", handle: "@tridley", following: false },
+            { name: "Sarah Jenkins", handle: "@sjenkins", following: false }
+        ];
+
+        let chosenAvatarIcon = athleteProfile.avatar;
+
+        const currentData = {
+            route: [],
+            distance: 0,
+            elapsedTime: 0,
+            startTime: null,
+            timerInterval: null,
+            watchId: null,
+            isSimulating: false,
+            simInterval: null,
+            isRecording: false
+        };
+
+        // --- Drawer Control Actions ---
+        function openDrawer(id) {
+            document.getElementById(id).classList.remove('translate-y-full');
+            if(id === 'drawer-edit-profile') {
+                document.getElementById('edit-athlete-name').value = athleteProfile.name;
+                document.getElementById('edit-athlete-loc').value = athleteProfile.location;
+                selectAvatarIcon(athleteProfile.avatar);
+            }
+            if(id === 'drawer-my-activities') {
+                renderPersonalActivities();
+            }
+        }
+        function closeDrawer(id) {
+            document.getElementById(id).classList.add('translate-y-full');
+        }
+
+        // --- Profile Management Methods ---
+        function selectAvatarIcon(iconClass) {
+            chosenAvatarIcon = iconClass;
+            document.querySelectorAll('.avatar-select-btn').forEach(btn => {
+                const match = btn.dataset.icon === iconClass;
+                btn.classList.toggle('border-brand', match);
+                btn.classList.toggle('text-white', match);
+                btn.classList.toggle('border-zinc-800', !match);
+                btn.classList.toggle('text-zinc-400', !match);
+            });
+        }
+
+        function saveProfileChanges() {
+            const nameInput = document.getElementById('edit-athlete-name').value.trim();
+            const locInput = document.getElementById('edit-athlete-loc').value.trim();
+            
+            if(nameInput) athleteProfile.name = nameInput;
+            if(locInput) athleteProfile.location = locInput;
+            athleteProfile.avatar = chosenAvatarIcon;
+
+            localStorage.setItem('placrun_profile', JSON.stringify(athleteProfile));
+            closeDrawer('drawer-edit-profile');
+            renderProfile();
+        }
+
+        function toggleFollowAthlete(idx, element) {
+            customAthletes[idx].following = !customAthletes[idx].following;
+            localStorage.setItem('placrun_social_network', JSON.stringify(customAthletes));
+            
+            // Recalculate real stats live
+            const dynamicFollowing = customAthletes.filter(a => a.following).length;
+            athleteProfile.followingCount = dynamicFollowing;
+            athleteProfile.mutualsCount = Math.floor(dynamicFollowing * 0.5); // Mutual matching algorithm
+            athleteProfile.followersCount = dynamicFollowing > 0 ? dynamicFollowing + 2 : 0; 
+            
+            localStorage.setItem('placrun_profile', JSON.stringify(athleteProfile));
+            
+            if(customAthletes[idx].following) {
+                element.textContent = 'Following';
+                element.classList.replace('bg-brand', 'bg-zinc-800');
+            } else {
+                element.textContent = 'Follow';
+                element.classList.replace('bg-zinc-800', 'bg-brand');
+            }
+            renderProfile();
+        }
+
+        // --- Live Overpass API Search Engine Integration ---
+        async function openSearchAndFetch() {
+            openDrawer('drawer-search');
+            const container = document.getElementById('parkrun-results-container');
+            container.innerHTML = `<div class="text-xs text-zinc-500 p-2 italic animate-pulse"><i class="fa-solid fa-spinner animate-spin mr-2"></i>Querying satellite map elements...</div>`;
+            
+            let lat = 40.7580;
+            let lon = -73.9855;
+
+            if (recordMap) {
+                const center = recordMap.getCenter();
+                lat = center.lat;
+                lon = center.lng;
+            }
+
+            const query = `[out:json][timeout:15];(node["leisure"="park"](around:2500,${lat},${lon});way["leisure"="park"](around:2500,${lat},${lon});way["highway"="footway"](around:1000,${lat},${lon}););out tags center;`;
+            const url = `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`;
+
+            try {
+                const response = await fetch(url);
+                const data = await response.json();
+                
+                fetchedParkruns = [];
+                const addedNames = new Set();
+
+                if (data && data.elements) {
+                    data.elements.forEach(el => {
+                        if (el.tags && el.tags.name) {
+                            const name = el.tags.name;
+                            if (!addedNames.has(name)) {
+                                addedNames.add(name);
+                                const isTrail = el.tags.highway === 'footway' || el.tags.surface ? 'Trail Run' : 'Park Loop';
+                                fetchedParkruns.push({
+                                    name: name + " " + (el.tags.highway === 'footway' ? 'Path' : 'Parkrun'),
+                                    desc: `Local ${isTrail} · Open Access Ground`
+                                });
+                            }
+                        }
+                    });
+                }
+
+                if (fetchedParkruns.length === 0) {
+                    fetchedParkruns = [
+                        { name: "Community Greenbelt Track", desc: "Estimated 1.2km away · Clean Surface" },
+                        { name: "Local Area Nature Circuit", desc: "Estimated 2.8km away · Cross Country Trail" }
+                    ];
+                }
+
+                renderSearchLists();
+            } catch (error) {
+                console.error("Overpass query error: ", error);
+                fetchedParkruns = [
+                    { name: "City Center Linear Greenway", desc: "0.5km away · Asphalt Paving" },
+                    { name: "Recreation Park Track Loop", desc: "1.4km away · Mixed Terrain" }
+                ];
+                renderSearchLists();
+            }
+        }
+
+        function renderSearchLists() {
+            const query = document.getElementById('search-input-field').value.toLowerCase().trim();
+            
+            // Render Parks
+            const parkContainer = document.getElementById('parkrun-results-container');
+            const filteredParks = fetchedParkruns.filter(p => p.name.toLowerCase().includes(query));
+            
+            if(filteredParks.length === 0) {
+                parkContainer.innerHTML = `<div class="text-xs text-zinc-600 p-2">No matching trails found near map views</div>`;
+            } else {
+                parkContainer.innerHTML = filteredParks.map(p => `
+                    <div class="bg-zinc-900/50 p-3 rounded-lg border border-zinc-900 flex justify-between items-center">
+                        <div>
+                            <div class="text-xs font-bold text-white">${p.name}</div>
+                            <div class="text-[10px] text-zinc-500">${p.desc}</div>
+                        </div>
+                        <i class="fa-solid fa-chevron-right text-zinc-600 text-xs"></i>
+                    </div>
+                `).join('');
+            }
+
+            // Render Athletes
+            const athleteContainer = document.getElementById('athlete-results-container');
+            const filteredAthletes = customAthletes.map((a, i) => ({...a, originalIndex: i})).filter(a => a.name.toLowerCase().includes(query) || a.handle.toLowerCase().includes(query));
+
+            if(filteredAthletes.length === 0) {
+                athleteContainer.innerHTML = `<div class="text-xs text-zinc-600 p-2">No users matching search target</div>`;
+            } else {
+                athleteContainer.innerHTML = filteredAthletes.map(a => `
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center space-x-3">
+                            <div class="w-8 h-8 bg-zinc-800 rounded-full flex items-center justify-center text-xs font-bold text-white">${a.name.split(' ').map(n=>n[0]).join('')}</div>
+                            <div>
+                                <div class="text-xs font-bold text-zinc-200">${a.name}</div>
+                                <div class="text-[9px] text-zinc-500">${a.handle}</div>
+                            </div>
+                        </div>
+                        <button onclick="toggleFollowAthlete(${a.originalIndex}, this)" class="${a.following ? 'bg-zinc-800' : 'bg-brand'} text-[10px] text-white font-bold px-3 py-1 rounded w-20 transition">
+                            ${a.following ? 'Following' : 'Follow'}
+                        </button>
+                    </div>
+                `).join('');
+            }
+        }
+
+        function filterSearchResults() {
+            renderSearchLists();
+        }
+
+        // --- Geodesic Haversine Multi-Point Delta Geometry Processing Engine ---
+        function calculateDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371; 
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon/2) * Math.sin(dLon/2);
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+        }
+
+        // --- String Representation Transforms Pipeline Formatting Helpers ---
+        function formatTime(seconds) {
+            const h = Math.floor(seconds / 3600);
+            const m = Math.floor((seconds % 3600) / 60).toString().padStart(h > 0 ? 2 : 1, '0');
+            const s = Math.floor(seconds % 60).toString().padStart(2, '0');
+            return h > 0 ? `${h}:${m}:${s}` : `${m}:${s}`;
+        }
+        
+        function getPace(distanceKm, timeSeconds) {
+            if (distanceKm < 0.01 || timeSeconds === 0) return "--:--";
+            const paceSeconds = timeSeconds / distanceKm;
+            const m = Math.floor(paceSeconds / 60);
+            const s = Math.floor(paceSeconds % 60).toString().padStart(2, '0');
+            return `${m}:${s}`;
+        }
+
+        // --- View Router Controller State Processor ---
+        function nav(pageId) {
+            document.querySelectorAll('.page-content').forEach(el => el.classList.remove('active'));
+            const target = document.getElementById(`page-${pageId}`);
+            target.classList.add('active');
+
+            document.querySelectorAll('.nav-btn').forEach(btn => {
+                const isTarget = btn.dataset.target === pageId;
+                btn.classList.toggle('text-brand', isTarget);
+                btn.classList.toggle('text-zinc-500', !isTarget);
+            });
+
+            document.querySelectorAll('.drawer').forEach(el => el.classList.add('translate-y-full'));
+            document.getElementById('app-header').style.display = pageId === 'record' ? 'none' : 'flex';
+            
+            const titleEl = document.getElementById('header-title');
+            if(pageId === 'home') titleEl.textContent = "Home";
+            if(pageId === 'profile') titleEl.textContent = "You";
+
+            if (pageId === 'record' && recordMap) {
+                setTimeout(() => {
+                    recordMap.invalidateSize();
+                    resetBottomSheetPosition();
+                }, 50);
+            }
+            if (pageId === 'home') renderFeed();
+            if (pageId === 'profile') renderProfile();
+        }
+
+        // --- Kudos Engine Interactive Component Action ---
+        function giveKudos(id, element, isFromHistoryDrawer = false) {
+            activities = activities.map(act => {
+                if(act.id === id) {
+                    act.kudos = (act.kudos || 0) + 1;
+                    element.querySelector('.kudos-count').textContent = act.kudos;
+                }
+                return act;
+            });
+            localStorage.setItem('placrun_activities', JSON.stringify(activities));
+            
+            // Sync cross-feed nodes efficiently
+            if(isFromHistoryDrawer) renderFeed();
+            else {
+                const drawerMatch = document.querySelector(`#drawer-my-activities .kudos-count-drawer-${id}`);
+                if(drawerMatch) drawerMatch.textContent = (parseInt(drawerMatch.textContent) || 0) + 1;
+            }
+        }
+
+        // --- Comment Handling System Modal Bridge ---
+        let targetedCommentActivityId = null;
+        function openCommentBox(id) {
+            targetedCommentActivityId = id;
+            const act = activities.find(a => a.id === id);
+            const box = document.getElementById('comments-list-box');
+            
+            if (act && act.comments && act.comments.length > 0) {
+                box.innerHTML = act.comments.map(c => `
+                    <div class="bg-zinc-900/60 p-2.5 rounded-lg border border-zinc-900">
+                        <div class="text-[10px] font-bold text-zinc-400 mb-0.5">Athlete</div>
+                        <div class="text-xs text-white">${c}</div>
+                    </div>
+                `).join('');
+            } else {
+                box.innerHTML = `<div class="text-center text-zinc-600 text-[11px] pt-4">No comments posted yet. Start the conversation below.</div>`;
+            }
+            openDrawer('drawer-comments');
+        }
+
+        function submitComment() {
+            const field = document.getElementById('input-comment-field');
+            if(!field.value.trim() || !targetedCommentActivityId) return;
+
+            activities = activities.map(act => {
+                if(act.id === targetedCommentActivityId) {
+                    if(!act.comments) act.comments = [];
+                    act.comments.push(field.value.trim());
+                }
+                return act;
+            });
+            localStorage.setItem('placrun_activities', JSON.stringify(activities));
+            field.value = '';
+            closeDrawer('drawer-comments');
+            renderFeed();
+            renderPersonalActivities();
+        }
+
+        // --- Leaflet Tracking Systems Canvas Rendering Infrastructure Engine ---
+        let recordMap = null;
+        let activePolyline = null;
+        let userMarker = null;
+
+        function initRecordMap() {
+            recordMap = L.map('record-map', { zoomControl: false, attributionControl: false }).setView([40.7580, -73.9855], 15);
+            L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png').addTo(recordMap);
+            activePolyline = L.polyline([], {color: '#FF5A00', weight: 5, lineCap: 'round'}).addTo(recordMap);
+            
+            if ("geolocation" in navigator) {
+                navigator.geolocation.getCurrentPosition(pos => {
+                    recordMap.setView([pos.coords.latitude, pos.coords.longitude], 16);
+                }, () => {}, { enableHighAccuracy: true });
+            }
+            
+            initBottomSheetGestures();
+        }
+
+        // --- Expandable/Collapsible Drag Sheet Handler Physics Engine ---
+        let isSheetCollapsed = false;
+        let startY = 0;
+        let currentTranslateY = 0;
+        let isDraggingSheet = false;
+
+        function initBottomSheetGestures() {
+            const sheet = document.getElementById('record-bottom-sheet');
+            const handle = document.getElementById('sheet-drag-handle');
+            const content = document.getElementById('sheet-content-area');
+            
+            // Maximum structural bounding pixel height calculation context rules
+            const getCollapseOffset = () => content.offsetHeight;
+
+            function handleDragStart(y) {
+                startY = y;
+                isDraggingSheet = true;
+                sheet.classList.add('dragging');
+            }
+
+            function handleDragMove(y) {
+                if (!isDraggingSheet) return;
+                let deltaY = y - startY;
+                
+                // Establish spring physics resistance boundaries 
+                if (isSheetCollapsed) {
+                    currentTranslateY = getCollapseOffset() + deltaY;
+                    if (currentTranslateY < 0) currentTranslateY = 0;
+                } else {
+                    currentTranslateY = deltaY;
+                    if (currentTranslateY < 0) currentTranslateY = deltaY * 0.2; // Rubberband resistance upward
+                }
+                
+                sheet.style.transform = `translateY(${currentTranslateY}px)`;
+            }
+
+            function handleDragEnd() {
+                if (!isDraggingSheet) return;
+                isDraggingSheet = false;
+                sheet.classList.remove('dragging');
+                
+                const collapseThreshold = getCollapseOffset() * 0.4;
+                
+                if (!isSheetCollapsed && currentTranslateY > collapseThreshold) {
+                    // Snap downwards to closed state
+                    collapseBottomSheet(getCollapseOffset());
+                } else if (isSheetCollapsed && currentTranslateY < (getCollapseOffset() - collapseThreshold)) {
+                    // Snap upwards to open layout state
+                    expandBottomSheet();
+                } else {
+                    // Revert to stable parent baseline bounds state
+                    if (isSheetCollapsed) collapseBottomSheet(getCollapseOffset());
+                    else expandBottomSheet();
+                }
+            }
+
+            // Click handle toggle fallback engine
+            handle.addEventListener('click', () => {
+                if (isDraggingSheet) return; 
+                if (isSheetCollapsed) expandBottomSheet();
+                else collapseBottomSheet(getCollapseOffset());
+            });
+
+            // Touch device layout events binding mappings
+            handle.addEventListener('touchstart', (e) => handleDragStart(e.touches[0].clientY), {passive: true});
+            window.addEventListener('touchmove', (e) => {
+                if(isDraggingSheet) handleDragMove(e.touches[0].clientY);
+            }, {passive: false});
+            window.addEventListener('touchend', handleDragEnd);
+
+            // Desktop Mouse events binding mappings
+            handle.addEventListener('mousedown', (e) => handleDragStart(e.clientY));
+            window.addEventListener('mousemove', (e) => {
+                if(isDraggingSheet) {
+                    e.preventDefault();
+                    handleDragMove(e.clientY);
+                }
+            });
+            window.addEventListener('mouseup', handleDragEnd);
+        }
+
+        function collapseBottomSheet(offset) {
+            const sheet = document.getElementById('record-bottom-sheet');
+            const content = document.getElementById('sheet-content-area');
+            sheet.style.transform = `translateY(${offset}px)`;
+            content.classList.replace('opacity-100', 'opacity-0');
+            isSheetCollapsed = true;
+            currentTranslateY = offset;
+            setTimeout(() => { if(recordMap) recordMap.invalidateSize(); }, 300);
+        }
+
+        function expandBottomSheet() {
+            const sheet = document.getElementById('record-bottom-sheet');
+            const content = document.getElementById('sheet-content-area');
+            sheet.style.transform = `translateY(0px)`;
+            content.classList.replace('opacity-0', 'opacity-100');
+            isSheetCollapsed = false;
+            currentTranslateY = 0;
+            setTimeout(() => { if(recordMap) recordMap.invalidateSize(); }, 300);
+        }
+
+        function resetBottomSheetPosition() {
+            expandBottomSheet();
+        }
+
+        function updateLiveStats() {
+            document.getElementById('live-time').textContent = formatTime(currentData.elapsedTime);
+            document.getElementById('live-distance').textContent = currentData.distance.toFixed(2);
+            document.getElementById('live-pace').textContent = getPace(currentData.distance, currentData.elapsedTime);
+        }
+
+        function processNewLocation(lat, lng) {
+            if (currentData.route.length > 0) {
+                const last = currentData.route[currentData.route.length - 1];
+                currentData.distance += calculateDistance(last[0], last[1], lat, lng);
+            }
+            currentData.route.push([lat, lng]);
+            activePolyline.setLatLngs(currentData.route);
+            
+            if (!userMarker) {
+                userMarker = L.circleMarker([lat, lng], { radius: 6, fillColor: "#3b82f6", color: "#fff", weight: 2, fillOpacity: 1 }).addTo(recordMap);
+            } else {
+                userMarker.setLatLng([lat, lng]);
+            }
+            recordMap.panTo([lat, lng], {animate: true});
+        }
+
+        function startTimer() {
+            currentData.startTime = Date.now() - (currentData.elapsedTime * 1000);
+            currentData.timerInterval = setInterval(() => {
+                currentData.elapsedTime = (Date.now() - currentData.startTime) / 1000;
+                updateLiveStats();
+            }, 1000);
+        }
+
+        function startTracking() {
+            currentData.isRecording = true;
+            startTimer();
+            currentData.isSimulating = document.getElementById('sim-toggle').checked;
+            
+            if (currentData.isSimulating) {
+                let lat = 40.7580, lng = -73.9855;
+                if(currentData.route.length > 0) {
+                    lat = currentData.route[currentData.route.length-1][0];
+                    lng = currentData.route[currentData.route.length-1][1];
+                }
+                currentData.simInterval = setInterval(() => {
+                    lat += (Math.random() - 0.45) * 0.0002; 
+                    lng += (Math.random() - 0.45) * 0.0002;
+                    processNewLocation(lat, lng);
+                }, 1000);
+            } else if ("geolocation" in navigator) {
+                currentData.watchId = navigator.geolocation.watchPosition(
+                    (pos) => processNewLocation(pos.coords.latitude, pos.coords.longitude),
+                    (err) => console.warn(err),
+                    { enableHighAccuracy: true, maximumAge: 0 }
+                );
+            }
+        }
+
+        function pauseTracking() {
+            clearInterval(currentData.timerInterval);
+            clearInterval(currentData.simInterval);
+            if (currentData.watchId) navigator.geolocation.clearWatch(currentData.watchId);
+            currentData.isRecording = false;
+        }
+
+        // --- Interface Interactions Event Listeners Matrix ---
+        document.getElementById('btn-start').addEventListener('click', () => {
+            document.getElementById('btn-start').classList.add('hidden');
+            document.getElementById('active-controls').classList.remove('hidden');
+            document.getElementById('btn-pause').classList.remove('hidden');
+            document.getElementById('btn-resume').classList.add('hidden');
+            document.getElementById('sim-toggle').disabled = true;
+            startTracking();
+        });
+
+        document.getElementById('btn-pause').addEventListener('click', () => {
+            pauseTracking();
+            document.getElementById('btn-pause').classList.add('hidden');
+            document.getElementById('btn-resume').classList.remove('hidden');
+        });
+
+        document.getElementById('btn-resume').addEventListener('click', () => {
+            document.getElementById('btn-resume').classList.add('hidden');
+            document.getElementById('btn-pause').classList.remove('hidden');
+            startTracking();
+        });
+
+        document.getElementById('btn-finish').addEventListener('click', () => {
+            pauseTracking();
+            document.getElementById('save-dist').textContent = `${currentData.distance.toFixed(2)} km`;
+            document.getElementById('save-time').textContent = formatTime(currentData.elapsedTime);
+            document.getElementById('save-pace').textContent = `${getPace(currentData.distance, currentData.elapsedTime)} /km`;
+            
+            const modal = document.getElementById('modal-save');
+            modal.classList.remove('hidden');
+            setTimeout(() => modal.classList.remove('translate-y-full'), 10);
+            document.getElementById('app-nav').style.display = 'none';
+        });
+
+        function resetRecordState() {
+            currentData.route = [];
+            currentData.distance = 0;
+            currentData.elapsedTime = 0;
+            activePolyline.setLatLngs([]);
+            if (userMarker) { recordMap.removeLayer(userMarker); userMarker = null; }
+            updateLiveStats();
+            
+            document.getElementById('btn-start').classList.remove('hidden');
+            document.getElementById('active-controls').classList.add('hidden');
+            document.getElementById('sim-toggle').disabled = false;
+            resetBottomSheetPosition();
+        }
+
+        function closeModal() {
+            const modal = document.getElementById('modal-save');
+            modal.classList.add('translate-y-full');
+            setTimeout(() => modal.classList.add('hidden'), 300);
+            document.getElementById('app-nav').style.display = 'flex';
+        }
+
+        document.getElementById('btn-discard').addEventListener('click', () => {
+            if(confirm("Discard this track data?")) {
+                closeModal();
+                resetRecordState();
+                nav('home');
+            }
+        });
+
+        document.getElementById('btn-save-activity').addEventListener('click', () => {
+            const title = document.getElementById('input-title').value || "Morning Run";
+            
+            const newActivity = {
+                id: Date.now(),
+                title: title,
+                date: new Date().toISOString(),
+                distance: currentData.distance,
+                time: currentData.elapsedTime,
+                pace: getPace(currentData.distance, currentData.elapsedTime),
+                route: [...currentData.route],
+                kudos: 0,
+                comments: []
+            };
+            
+            activities.unshift(newActivity);
+            localStorage.setItem('placrun_activities', JSON.stringify(activities));
+            
+            closeModal();
+            resetRecordState();
+            document.getElementById('input-title').value = "Morning Run";
+            document.getElementById('input-desc').value = "";
+            
+            nav('home');
+        });
+
+        // --- Dynamic Interface Compilers View Engines ---
+        let feedMapInstances = [];
+        let historyMapInstances = [];
+
+        function renderFeed() {
+            const container = document.getElementById('feed-container');
+            feedMapInstances.forEach(map => map.remove());
+            feedMapInstances = [];
+
+            const totalDist = activities.reduce((sum, a) => sum + a.distance, 0);
+            const totalTimeSec = activities.reduce((sum, a) => sum + a.time, 0);
+            document.getElementById('snap-count').textContent = activities.length;
+            document.getElementById('snap-dist').innerHTML = `${totalDist.toFixed(2)} <span class="text-xs font-normal text-zinc-500">km</span>`;
+            document.getElementById('snap-time').textContent = `${Math.floor(totalTimeSec / 3600)}h ${Math.floor((totalTimeSec % 3600) / 60)}m`;
+
+            if (activities.length === 0) {
+                container.innerHTML = `
+                    <div class="flex flex-col items-center justify-center h-[55vh] text-center px-8">
+                        <div class="w-16 h-16 bg-zinc-900 rounded-full flex items-center justify-center mb-4 text-xl text-zinc-600 border border-zinc-800">
+                            <i class="fa-solid fa-shoe-prints"></i>
+                        </div>
+                        <h3 class="text-md font-bold text-white mb-1">No activities recorded</h3>
+                        <p class="text-zinc-500 text-xs mb-6 leading-relaxed max-w-xs">Your feed is empty. Hit record below to begin.</p>
+                    </div>`;
+                return;
+            }
+
+            container.innerHTML = activities.map(act => {
+                const dateObj = new Date(act.date);
+                const dateString = dateObj.toLocaleDateString([], {weekday: 'long', month: 'short', day: 'numeric'});
+                const timeString = dateObj.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+                const totalCommentsCount = act.comments ? act.comments.length : 0;
+                
+                return `
+                <div class="bg-black mb-1 border-b border-zinc-900/60 pb-5">
+                    <div class="flex items-center space-x-3 px-4 py-3">
+                        <div class="w-9 h-9 bg-zinc-900 rounded-full flex items-center justify-center text-zinc-400 border border-zinc-800">
+                            <i class="fa-solid ${athleteProfile.avatar} text-xs"></i>
+                        </div>
+                        <div>
+                            <div class="font-bold text-xs text-white">${athleteProfile.name}</div>
+                            <div class="text-[10px] text-zinc-500">${dateString} · ${timeString}</div>
+                        </div>
+                    </div>
+                    
+                    <h2 class="text-md font-bold px-4 mb-3 text-white tracking-tight">${act.title}</h2>
+                    
+                    <div class="flex px-4 mb-4 space-x-8">
+                        <div>
+                            <div class="text-zinc-500 text-[9px] uppercase font-bold tracking-wider mb-0.5">Distance</div>
+                            <div class="text-base font-black text-white font-mono tabular-nums">${act.distance.toFixed(2)}<span class="text-xs font-normal text-zinc-400 ml-0.5">km</span></div>
+                        </div>
+                        <div>
+                            <div class="text-zinc-500 text-[9px] uppercase font-bold tracking-wider mb-0.5">Pace</div>
+                            <div class="text-base font-black text-white font-mono tabular-nums">${act.pace}<span class="text-xs font-normal text-zinc-400 ml-0.5">/km</span></div>
+                        </div>
+                        <div>
+                            <div class="text-zinc-500 text-[9px] uppercase font-bold tracking-wider mb-0.5">Time</div>
+                            <div class="text-base font-black text-white font-mono tabular-nums">${formatTime(act.time)}</div>
+                        </div>
+                    </div>
+                    
+                    <div class="w-full px-4">
+                        <div class="w-full h-52 bg-zinc-900 rounded-lg overflow-hidden border border-zinc-900 relative z-10 shadow-sm">
+                            ${act.route && act.route.length > 1 ? `
+                                <div id="map-${act.id}" class="w-full h-full pointer-events-none"></div>
+                            ` : `
+                                <div class="w-full h-full flex items-center justify-center text-zinc-700 text-xs uppercase tracking-widest font-bold">Stationary activity logged</div>
+                            `}
+                        </div>
+                    </div>
+                    
+                    <div class="flex items-center space-x-6 px-4 pt-3.5 mt-1">
+                        <button onclick="giveKudos(${act.id}, this)" class="flex items-center space-x-2 text-xs text-zinc-400 hover:text-brand transition">
+                            <i class="fa-regular fa-thumbs-up text-base"></i>
+                            <span>Kudos (<span class="kudos-count">${act.kudos || 0}</span>)</span>
+                        </button>
+                        <button onclick="openCommentBox(${act.id})" class="flex items-center space-x-2 text-xs text-zinc-400 hover:text-white transition">
+                            <i class="fa-regular fa-comment text-base"></i>
+                            <span>Comment (${totalCommentsCount})</span>
+                        </button>
+                    </div>
+                </div>`;
+            }).join('');
+
+            setTimeout(() => {
+                activities.forEach(act => {
+                    if (act.route && act.route.length > 1) {
+                        const mapEl = document.getElementById(`map-${act.id}`);
+                        if (mapEl) {
+                            const sMap = L.map(mapEl, {
+                                zoomControl: false, dragging: false, scrollWheelZoom: false,
+                                doubleClickZoom: false, touchZoom: false, keyboard: false,
+                                attributionControl: false
+                            });
+                            L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png').addTo(sMap);
+                            const line = L.polyline(act.route, {color: '#FF5A00', weight: 4, lineCap: 'round'}).addTo(sMap);
+                            sMap.fitBounds(line.getBounds(), {padding: [20, 20]});
+                            sMap.invalidateSize();
+                            feedMapInstances.push(sMap);
+                        }
+                    }
+                });
+            }, 50);
+        }
+
+        // --- Personal Activity Log Rendering History Engine ---
+        function renderPersonalActivities() {
+            const container = document.getElementById('my-activities-container');
+            document.getElementById('workout-history-counter').textContent = `${activities.length} ${activities.length === 1 ? 'activity' : 'activities'} logged total`;
+            
+            historyMapInstances.forEach(map => map.remove());
+            historyMapInstances = [];
+
+            if (activities.length === 0) {
+                container.innerHTML = `
+                    <div class="flex flex-col items-center justify-center p-12 text-center h-[60vh]">
+                        <div class="w-12 h-12 bg-zinc-900 rounded-full flex items-center justify-center mb-3 text-zinc-600 border border-zinc-800">
+                            <i class="fa-solid fa-route text-md"></i>
+                        </div>
+                        <h4 class="text-xs font-bold text-white mb-1">No Personal Log Records</h4>
+                        <p class="text-[11px] text-zinc-500 max-w-xs leading-relaxed">Runs you save from the tracking screen will display directly inside this layout stream.</p>
+                    </div>`;
+                return;
+            }
+
+            container.innerHTML = activities.map(act => {
+                const dateObj = new Date(act.date);
+                const dateString = dateObj.toLocaleDateString([], {weekday: 'long', month: 'short', day: 'numeric'});
+                const timeString = dateObj.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+                const totalCommentsCount = act.comments ? act.comments.length : 0;
+                
+                return `
+                <div class="bg-black mb-1 border-b border-zinc-900 pb-5">
+                    <div class="flex items-center space-x-3 px-4 py-3">
+                        <div class="w-9 h-9 bg-zinc-900 rounded-full flex items-center justify-center text-zinc-400 border border-zinc-800">
+                            <i class="fa-solid ${athleteProfile.avatar} text-xs"></i>
+                        </div>
+                        <div>
+                            <div class="font-bold text-xs text-white">${athleteProfile.name}</div>
+                            <div class="text-[10px] text-zinc-500">${dateString} · ${timeString}</div>
+                        </div>
+                    </div>
+                    
+                    <h2 class="text-md font-bold px-4 mb-3 text-white tracking-tight">${act.title}</h2>
+                    
+                    <div class="flex px-4 mb-4 space-x-8">
+                        <div>
+                            <div class="text-zinc-500 text-[9px] uppercase font-bold tracking-wider mb-0.5">Distance</div>
+                            <div class="text-base font-black text-white font-mono tabular-nums">${act.distance.toFixed(2)}<span class="text-xs font-normal text-zinc-400 ml-0.5">km</span></div>
+                        </div>
+                        <div>
+                            <div class="text-zinc-500 text-[9px] uppercase font-bold tracking-wider mb-0.5">Pace</div>
+                            <div class="text-base font-black text-white font-mono tabular-nums">${act.pace}<span class="text-xs font-normal text-zinc-400 ml-0.5">/km</span></div>
+                        </div>
+                        <div>
+                            <div class="text-zinc-500 text-[9px] uppercase font-bold tracking-wider mb-0.5">Time</div>
+                            <div class="text-base font-black text-white font-mono tabular-nums">${formatTime(act.time)}</div>
+                        </div>
+                    </div>
+                    
+                    <div class="w-full px-4">
+                        <div class="w-full h-52 bg-zinc-900 rounded-lg overflow-hidden border border-zinc-900 relative z-10 shadow-sm">
+                            ${act.route && act.route.length > 1 ? `
+                                <div id="drawer-map-${act.id}" class="w-full h-full pointer-events-none"></div>
+                            ` : `
+                                <div class="w-full h-full flex items-center justify-center text-zinc-700 text-xs uppercase tracking-widest font-bold">Stationary activity logged</div>
+                            `}
+                        </div>
+                    </div>
+                    
+                    <div class="flex items-center space-x-6 px-4 pt-3.5 mt-1">
+                        <button onclick="giveKudos(${act.id}, this, true)" class="flex items-center space-x-2 text-xs text-zinc-400 hover:text-brand transition">
+                            <i class="fa-regular fa-thumbs-up text-base"></i>
+                            <span>Kudos (<span class="kudos-count kudos-count-drawer-${act.id}">${act.kudos || 0}</span>)</span>
+                        </button>
+                        <button onclick="openCommentBox(${act.id})" class="flex items-center space-x-2 text-xs text-zinc-400 hover:text-white transition">
+                            <i class="fa-regular fa-comment text-base"></i>
+                            <span>Comment (${totalCommentsCount})</span>
+                        </button>
+                    </div>
+                </div>`;
+            }).join('');
+
+            setTimeout(() => {
+                activities.forEach(act => {
+                    if (act.route && act.route.length > 1) {
+                        const mapEl = document.getElementById(`drawer-map-${act.id}`);
+                        if (mapEl) {
+                            const sMap = L.map(mapEl, {
+                                zoomControl: false, dragging: false, scrollWheelZoom: false,
+                                doubleClickZoom: false, touchZoom: false, keyboard: false,
+                                attributionControl: false
+                            });
+                            L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png').addTo(sMap);
+                            const line = L.polyline(act.route, {color: '#FF5A00', weight: 4, lineCap: 'round'}).addTo(sMap);
+                            sMap.fitBounds(line.getBounds(), {padding: [20, 20]});
+                            sMap.invalidateSize();
+                            historyMapInstances.push(sMap);
+                        }
+                    }
+                });
+            }, 50);
+        }
+
+        function renderProfile() {
+            const totalDist = activities.reduce((sum, a) => sum + a.distance, 0);
+            const totalTimeSec = activities.reduce((sum, a) => sum + a.time, 0);
+            
+            const targetContent = document.getElementById('page-profile');
+            
+            // Dynamic Header Assignments
+            targetContent.querySelector('#profile-name-display').textContent = athleteProfile.name;
+            targetContent.querySelector('#profile-loc-display').innerHTML = `<i class="fa-solid fa-location-dot text-brand text-[10px] mr-1.5"></i>${athleteProfile.location}`;
+            targetContent.querySelector('#profile-avatar-node').innerHTML = `<i class="fa-solid ${athleteProfile.avatar}"></i>`;
+
+            // Dynamic Followers Sync Lookups
+            targetContent.querySelector('#profile-following-count').textContent = athleteProfile.followingCount;
+            targetContent.querySelector('#profile-followers-count').textContent = athleteProfile.followersCount;
+            targetContent.querySelector('#profile-mutuals-count').textContent = athleteProfile.mutualsCount;
+
+            // Metric Progress Blocks Assignments
+            targetContent.querySelector('#stat-count').textContent = activities.length;
+            targetContent.querySelector('#stat-dist').textContent = totalDist.toFixed(2);
+            targetContent.querySelector('#stat-time').textContent = `${Math.floor(totalTimeSec / 3600)}h ${Math.floor((totalTimeSec % 3600) / 60)}m`;
+
+            // Dynamic Milestone Showcase Compiler
+            const milestonesBox = document.getElementById('profile-milestones-box');
+            if(activities.length === 0) {
+                milestonesBox.innerHTML = `
+                    <div class="col-span-2 text-center text-zinc-600 text-xs p-4 bg-zinc-955 rounded-xl border border-dashed border-zinc-800">
+                        No trophies unlocked yet. Record your first run track to begin your collection!
+                    </div>`;
+            } else {
+                milestonesBox.innerHTML = `
+                    <div class="bg-zinc-955 p-3 rounded-xl border border-zinc-900 flex items-center space-x-3">
+                        <div class="w-9 h-9 rounded-full bg-brand/10 border border-brand/20 flex items-center justify-center text-brand text-sm"><i class="fa-solid fa-trophy"></i></div>
+                        <div>
+                            <div class="text-[11px] font-bold text-white leading-tight">PlacRun Debut</div>
+                            <div class="text-[9px] text-zinc-500">1st Run Logged</div>
+                        </div>
+                    </div>
+                    ${totalDist >= 5 ? `
+                    <div class="bg-zinc-955 p-3 rounded-xl border border-zinc-900 flex items-center space-x-3">
+                        <div class="w-9 h-9 rounded-full bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 text-sm"><i class="fa-solid fa-award"></i></div>
+                        <div>
+                            <div class="text-[11px] font-bold text-white leading-tight">5K Club Challenger</div>
+                            <div class="text-[9px] text-zinc-500">Endurance Master</div>
+                        </div>
+                    </div>
+                    ` : ''}`;
+            }
+        }
+
+        window.onload = () => {
+            initRecordMap();
+            nav('home');
+        };
+    </script>
+</body>
+</html>
